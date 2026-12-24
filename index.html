@@ -77,6 +77,44 @@
             user-select: none;
         }
 
+        .fullscreen-toggle {
+            position: fixed;
+            top: 14px;
+            right: 14px;
+            z-index: 9999;
+            display: grid;
+            place-items: center;
+            width: 34px;
+            height: 34px;
+            padding: 0;
+            border: 0;
+            border-radius: 4px;
+            background: rgba(0, 0, 0, 0.18);
+            color: rgba(255, 255, 255, 0.42);
+            opacity: 0.22;
+            cursor: pointer;
+            transition: opacity 160ms ease, background 160ms ease, color 160ms ease;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .fullscreen-toggle:hover,
+        .fullscreen-toggle:focus-visible {
+            opacity: 0.9;
+            color: rgba(255, 255, 255, 0.95);
+            background: rgba(0, 0, 0, 0.45);
+            outline: none;
+        }
+
+        .fullscreen-toggle svg {
+            width: 19px;
+            height: 19px;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 1.8;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
         #title {
             position: absolute;
             top: 10vh;
@@ -127,6 +165,11 @@
 </head>
 
 <body>
+    <button class="fullscreen-toggle" id="fullscreenToggle" type="button" aria-label="Ativar tela cheia" title="Tela cheia">
+        <svg id="fullscreenIcon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/>
+        </svg>
+    </button>
     <canvas id="MMFCanvas" width="1280" height="720"> Your browser does not support Canvas, Please try again.</canvas>
     <div class="selection" id="selection">
         <img id="title" src="resources/title.png">
@@ -158,6 +201,31 @@
         event.preventDefault();
         event.stopPropagation();
     }
+    // Botão de tela cheia
+    const fullscreenToggle = document.getElementById('fullscreenToggle');
+    const fullscreenIcon = document.getElementById('fullscreenIcon');
+
+    fullscreenToggle.addEventListener('click', async () => {
+        try {
+            if (document.fullscreenElement) {
+                await document.exitFullscreen();
+            } else {
+                await document.documentElement.requestFullscreen();
+            }
+        } catch (error) {
+            console.warn('Não foi possível alternar a tela cheia:', error);
+        }
+    });
+
+    document.addEventListener('fullscreenchange', () => {
+        const isFullscreen = Boolean(document.fullscreenElement);
+        fullscreenToggle.setAttribute('aria-label', isFullscreen ? 'Sair da tela cheia' : 'Ativar tela cheia');
+        fullscreenToggle.setAttribute('title', isFullscreen ? 'Sair da tela cheia' : 'Tela cheia');
+        fullscreenIcon.innerHTML = isFullscreen
+            ? '<path d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3"/>'
+            : '<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/>';
+    });
+
     // Fullscreen Key
     const pressedKeys = {};
     document.addEventListener('keydown', event => {
