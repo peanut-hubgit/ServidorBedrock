@@ -1,26 +1,27 @@
-name: Preparar e empacotar ServidorBedrock
+name: Extrair projeto ServidorBedrock para o GitHub
 
 on:
   push:
     branches: [main]
     paths:
-      - "1/**"
       - "1.zip"
       - "1.zip.part*"
       - ".github/workflows/package-project.yml"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  package:
+  publish:
     runs-on: ubuntu-latest
     steps:
       - name: Baixar repositório
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Reconstruir e extrair o ZIP enviado
+      - name: Reconstruir e validar o pacote enviado
         shell: bash
         run: |
           set -euo pipefail
@@ -35,108 +36,122 @@ jobs:
           parts = list(root.glob("1.zip.part*"))
 
           if archive.exists() and parts:
-              raise SystemExit("Envie 1.zip OU suas partes, não os dois formatos ao mesmo tempo.")
+              raise SystemExit("Envie 1.zip OU suas partes, não os dois formatos.")
 
           if parts:
-              def part_number(path):
+              def number(path):
                   match = re.search(r"\.part(\d+)$", path.name)
                   if not match:
-                      raise SystemExit(f"Nome de parte inválido: {path.name}. Use 1.zip.part001, .part002 etc.")
+                      raise SystemExit(f"Parte com nome inválido: {path.name}")
                   return int(match.group(1))
 
-              parts.sort(key=part_number)
-              numbers = [part_number(p) for p in parts]
-              expected = list(range(numbers[0], numbers[0] + len(numbers)))
-              if numbers != expected or numbers[0] != 1:
-                  raise SystemExit(f"Sequência de partes incompleta ou fora de ordem: {numbers}")
+              parts.sort(key=number)
+              nums = [number(p) for p in parts]
+              if nums != list(range(1, len(nums) + 1)):
+                  raise SystemExit(f"Partes ausentes ou fora de ordem: {nums}")
 
               archive = Path("/tmp/1.zip")
-              with archive.open("wb") as output:
+              with archive.open("wb") as out:
                   for part in parts:
-                      with part.open("rb") as source:
-                          shutil.copyfileobj(source, output)
-              print(f"ZIP reconstruído a partir de {len(parts)} partes.")
+                      with part.open("rb") as src:
+                          shutil.copyfileobj(src, out)
 
-          if archive.exists():
-              if not zipfile.is_zipfile(archive):
-                  raise SystemExit("O arquivo reconstruído não é um ZIP válido.")
+          if not archive.is_file() or not zipfile.is_zipfile(archive):
+              raise SystemExit("Não encontrei um ZIP válido ou suas partes.")
 
-              extraction = Path("/tmp/servidorbedrock-extraido")
-              shutil.rmtree(extraction, ignore_errors=True)
-              extraction.mkdir(parents=True)
-              with zipfile.ZipFile(archive) as zf:
-                  bad_file = zf.testzip()
-                  if bad_file:
-                      raise SystemExit(f"ZIP corrompido: {bad_file}")
-                  zf.extractall(extraction)
+          extraction = Path("/tmp/servidorbedrock-extraido")
+          shutil.rmtree(extraction, ignore_errors=True)
+          extraction.mkdir(parents=True)
+          with zipfile.ZipFile(archive) as zf:
+              bad = zf.testzip()
+              if bad:
+                  raise SystemExit(f"ZIP corrompido: {bad}")
+              zf.extractall(extraction)
 
-              # O ZIP original contém uma pasta chamada "1".
-              source = extraction / "1"
-              if not source.is_dir():
-                  candidates = [p for p in extraction.iterdir()]
-                  if len(candidates) == 1 and candidates[0].is_dir():
-                      source = candidates[0]
-                  else:
-                      source = extraction
+          source = extraction / "1"
+          if not source.is_dir():
+              candidates = [p for p in extraction.iterdir()]
+              source = candidates[0] if len(candidates) == 1 and candidates[0].is_dir() else extraction
 
-              shutil.rmtree(root / "1", ignore_errors=True)
-              shutil.copytree(source, root / "1")
-              print("Conteúdo do ZIP extraído para 1/.")
-          elif not (root / "1").is_dir():
-              raise SystemExit("Não encontrei 1.zip, partes 1.zip.part001... nem a pasta 1/.")
-
-          required = [
-              root / "1/index.html",
-              root / "1/src/Runtime.js",
-              root / "1/resources",
-          ]
+          required = [source / "index.html", source / "src/Runtime.js", source / "resources"]
           missing = [str(p) for p in required if not p.exists()]
           if missing:
-              raise SystemExit("Estrutura incompleta. Itens ausentes: " + ", ".join(missing))
+              raise SystemExit("Estrutura incompleta: " + ", ".join(missing))
 
-          print("Estrutura principal do projeto validada.")
+          # O arquivo combinado tem 167 MB e ultrapassa o limite de 100 MB
+          # do GitHub. As partes menores são mantidas no repositório.
+          large = source / "src/resources.zip"
+          if large.exists():
+              large.unlink()
+
+          # Copia o conteúdo do projeto diretamente para a raiz do repositório.
+          for item in source.iterdir():
+              target = root / item.name
+              if target.is_dir():
+                  shutil.rmtree(target)
+              elif target.exists():
+                  target.unlink()
+              if item.is_dir():
+                  shutil.copytree(item, target)
+              else:
+                  shutil.copy2(item, target)
+
+          print("Projeto extraído e preparado na raiz do repositório.")
           PY
 
-      - name: Reconstruir arquivo interno de recursos
+      - name: Configurar reconstrução local dos recursos
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
+          cat > .gitignore <<'EOF'
+          # Arquivo combinado (167 MB): gere-o a partir das partes menores.
+          src/resources.zip
+          EOF
+          cat > README-RECURSOS.md <<'EOF'
+          # Recursos do ServidorBedrock
 
-          src = Path("1/src")
-          parts = list(src.glob("resources.zip.part*"))
-          if not parts:
-              print("Nenhuma parte resources.zip.part* encontrada; etapa ignorada.")
-              raise SystemExit(0)
+          O arquivo `src/resources.zip` original ultrapassa o limite de 100 MB
+          por arquivo do GitHub e, por isso, foi mantido dividido em partes.
 
-          def part_number(path):
-              match = re.search(r"part(\d+)$", path.name)
-              if not match:
-                  raise SystemExit(f"Nome de parte inválido: {path.name}")
-              return int(match.group(1))
+          Para reconstruí-lo na pasta `src`, execute:
 
-          parts.sort(key=part_number)
-          numbers = [part_number(p) for p in parts]
-          if numbers != list(range(1, len(numbers) + 1)):
-              raise SystemExit(f"Partes de resources.zip incompletas: {numbers}")
+          ```bash
+          cd src
+          cat $(printf '%s\\n' resources.zip.part* | sort -V) > resources.zip
+          unzip -t resources.zip
+          ```
 
-          with (src / "resources.zip").open("wb") as output:
-              for part in parts:
-                  with part.open("rb") as source:
-                      output.write(source.read())
+          Não envie o arquivo combinado para o GitHub. As partes são os arquivos
+          versionados e permitem reconstruir o ZIP original.
+          EOF
 
-          print(f"Arquivo resources.zip reconstruído com {len(parts)} partes.")
-          PY
-          if [ -f 1/src/resources.zip ]; then
-            unzip -t 1/src/resources.zip
+      - name: Verificar limite de tamanho do GitHub
+        shell: bash
+        run: |
+          set -euo pipefail
+          oversized=$(find . -type f -not -path './.git/*' -not -path './src/resources.zip' -size +95M -print)
+          if [ -n "$oversized" ]; then
+            echo "Há arquivos grandes demais para o Git normal:"
+            echo "$oversized"
+            exit 1
           fi
 
-      - name: Publicar pacote como artefato
-        uses: actions/upload-artifact@v4
-        with:
-          name: ServidorBedrock-projeto
-          path: 1/
-          if-no-files-found: error
-          retention-days: 30
+      - name: Remover os ZIPs de envio e a pasta temporária
+        shell: bash
+        run: |
+          rm -rf 1
+          rm -f 1.zip 1.zip.part*
+
+      - name: Enviar o projeto extraído para a branch main
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nenhuma alteração para publicar."
+            exit 0
+          fi
+          git commit -m "Publica projeto ServidorBedrock extraído"
+          git push origin HEAD:main
