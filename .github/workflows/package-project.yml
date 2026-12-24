@@ -1,10 +1,12 @@
-name: Empacotar projeto
+name: Preparar e empacotar ServidorBedrock
 
 on:
   push:
     branches: [main]
     paths:
       - "1/**"
+      - "1.zip"
+      - "1.zip.part*"
       - ".github/workflows/package-project.yml"
   workflow_dispatch:
 
@@ -18,33 +20,118 @@ jobs:
       - name: Baixar repositório
         uses: actions/checkout@v4
 
-      - name: Verificar arquivos do projeto
-        run: |
-          test -f 1/index.html
-          test -f 1/src/Runtime.js
-          test -d 1/resources
-          echo "Estrutura principal encontrada."
-
-      - name: Reconstruir arquivo de recursos dividido
+      - name: Reconstruir e extrair o ZIP enviado
         shell: bash
         run: |
-          shopt -s nullglob
-          parts=(1/src/resources.zip.part*)
-          if [ "${#parts[@]}" -eq 0 ]; then
-            echo "Nenhuma parte resources.zip.part* encontrada."
-            exit 1
-          fi
+          set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
           import re
-          files = list(Path("1/src").glob("resources.zip.part*"))
-          files.sort(key=lambda p: int(re.search(r"part(\d+)$", p.name).group(1)))
-          with open("1/src/resources.zip", "wb") as out:
-              for path in files:
-                  out.write(path.read_bytes())
-          print(f"Juntadas {len(files)} partes.")
+          import shutil
+          import zipfile
+
+          root = Path(".")
+          archive = root / "1.zip"
+          parts = list(root.glob("1.zip.part*"))
+
+          if archive.exists() and parts:
+              raise SystemExit("Envie 1.zip OU suas partes, não os dois formatos ao mesmo tempo.")
+
+          if parts:
+              def part_number(path):
+                  match = re.search(r"\.part(\d+)$", path.name)
+                  if not match:
+                      raise SystemExit(f"Nome de parte inválido: {path.name}. Use 1.zip.part001, .part002 etc.")
+                  return int(match.group(1))
+
+              parts.sort(key=part_number)
+              numbers = [part_number(p) for p in parts]
+              expected = list(range(numbers[0], numbers[0] + len(numbers)))
+              if numbers != expected or numbers[0] != 1:
+                  raise SystemExit(f"Sequência de partes incompleta ou fora de ordem: {numbers}")
+
+              archive = Path("/tmp/1.zip")
+              with archive.open("wb") as output:
+                  for part in parts:
+                      with part.open("rb") as source:
+                          shutil.copyfileobj(source, output)
+              print(f"ZIP reconstruído a partir de {len(parts)} partes.")
+
+          if archive.exists():
+              if not zipfile.is_zipfile(archive):
+                  raise SystemExit("O arquivo reconstruído não é um ZIP válido.")
+
+              extraction = Path("/tmp/servidorbedrock-extraido")
+              shutil.rmtree(extraction, ignore_errors=True)
+              extraction.mkdir(parents=True)
+              with zipfile.ZipFile(archive) as zf:
+                  bad_file = zf.testzip()
+                  if bad_file:
+                      raise SystemExit(f"ZIP corrompido: {bad_file}")
+                  zf.extractall(extraction)
+
+              # O ZIP original contém uma pasta chamada "1".
+              source = extraction / "1"
+              if not source.is_dir():
+                  candidates = [p for p in extraction.iterdir()]
+                  if len(candidates) == 1 and candidates[0].is_dir():
+                      source = candidates[0]
+                  else:
+                      source = extraction
+
+              shutil.rmtree(root / "1", ignore_errors=True)
+              shutil.copytree(source, root / "1")
+              print("Conteúdo do ZIP extraído para 1/.")
+          elif not (root / "1").is_dir():
+              raise SystemExit("Não encontrei 1.zip, partes 1.zip.part001... nem a pasta 1/.")
+
+          required = [
+              root / "1/index.html",
+              root / "1/src/Runtime.js",
+              root / "1/resources",
+          ]
+          missing = [str(p) for p in required if not p.exists()]
+          if missing:
+              raise SystemExit("Estrutura incompleta. Itens ausentes: " + ", ".join(missing))
+
+          print("Estrutura principal do projeto validada.")
           PY
-          unzip -t 1/src/resources.zip
+
+      - name: Reconstruir arquivo interno de recursos
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          src = Path("1/src")
+          parts = list(src.glob("resources.zip.part*"))
+          if not parts:
+              print("Nenhuma parte resources.zip.part* encontrada; etapa ignorada.")
+              raise SystemExit(0)
+
+          def part_number(path):
+              match = re.search(r"part(\d+)$", path.name)
+              if not match:
+                  raise SystemExit(f"Nome de parte inválido: {path.name}")
+              return int(match.group(1))
+
+          parts.sort(key=part_number)
+          numbers = [part_number(p) for p in parts]
+          if numbers != list(range(1, len(numbers) + 1)):
+              raise SystemExit(f"Partes de resources.zip incompletas: {numbers}")
+
+          with (src / "resources.zip").open("wb") as output:
+              for part in parts:
+                  with part.open("rb") as source:
+                      output.write(source.read())
+
+          print(f"Arquivo resources.zip reconstruído com {len(parts)} partes.")
+          PY
+          if [ -f 1/src/resources.zip ]; then
+            unzip -t 1/src/resources.zip
+          fi
 
       - name: Publicar pacote como artefato
         uses: actions/upload-artifact@v4
