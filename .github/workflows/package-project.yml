@@ -38,7 +38,7 @@ jobs:
           from pathlib import Path
           import re
           files = list(Path("1/src").glob("resources.zip.part*"))
-          files.sort(key=lambda p: int(re.search(r"part(\\d+)$", p.name).group(1)))
+          files.sort(key=lambda p: int(re.search(r"part(\d+)$", p.name).group(1)))
           with open("1/src/resources.zip", "wb") as out:
               for path in files:
                   out.write(path.read_bytes())
