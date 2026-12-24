@@ -1,0 +1,55 @@
+name: Empacotar projeto
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "1/**"
+      - ".github/workflows/package-project.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      - name: Verificar arquivos do projeto
+        run: |
+          test -f 1/index.html
+          test -f 1/src/Runtime.js
+          test -d 1/resources
+          echo "Estrutura principal encontrada."
+
+      - name: Reconstruir arquivo de recursos dividido
+        shell: bash
+        run: |
+          shopt -s nullglob
+          parts=(1/src/resources.zip.part*)
+          if [ "${#parts[@]}" -eq 0 ]; then
+            echo "Nenhuma parte resources.zip.part* encontrada."
+            exit 1
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          files = list(Path("1/src").glob("resources.zip.part*"))
+          files.sort(key=lambda p: int(re.search(r"part(\\d+)$", p.name).group(1)))
+          with open("1/src/resources.zip", "wb") as out:
+              for path in files:
+                  out.write(path.read_bytes())
+          print(f"Juntadas {len(files)} partes.")
+          PY
+          unzip -t 1/src/resources.zip
+
+      - name: Publicar pacote como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: ServidorBedrock-projeto
+          path: 1/
+          if-no-files-found: error
+          retention-days: 30
